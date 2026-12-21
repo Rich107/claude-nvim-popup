@@ -182,3 +182,36 @@ np_project_diff() {
 np_inbox_dir() {
   printf '%s' "${NVIM_POPUP_INBOX:-${XDG_STATE_HOME:-$HOME/.local/state}/nvim-popup/inbox}"
 }
+
+# ---------------------------------------------------------- popup geometry
+
+# np_popup_geometry WIDTH HEIGHT STATUS STATUS_POSITION PERCENT — print
+# "w h x y" for display-popup so the popup is PERCENT of the window area,
+# centred with equal margins (at least 1) and never covering the status bar.
+# STATUS is tmux's `status` option (off | on | 2..5 lines). tmux reads a
+# numeric -y as the popup's BOTTOM edge, so y = top + h.
+np_popup_geometry() {
+  local width="$1" height="$2" status="$3" position="$4" pct="$5"
+  local lines top avail w h mx my
+  case "$status" in
+    off) lines=0 ;;
+    on) lines=1 ;;
+    [0-9]) lines="$status" ;;
+    *) lines=1 ;;
+  esac
+  top=0
+  [ "$position" = top ] && top="$lines"
+  avail=$((height - lines))
+
+  w=$((width * pct / 100))
+  mx=$(((width - w) / 2))
+  [ "$mx" -lt 1 ] && mx=1
+  w=$((width - 2 * mx))
+
+  h=$((avail * pct / 100))
+  my=$(((avail - h) / 2))
+  [ "$my" -lt 1 ] && my=1
+  h=$((avail - 2 * my))
+
+  printf '%s %s %s %s\n' "$w" "$h" "$mx" "$((top + my + h))"
+}

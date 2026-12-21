@@ -46,6 +46,9 @@ In Claude Code, ask to see or edit a file ("open that in a popup", "let me edit 
 `/nvim-popup [file...]`. For the whole project, ask Claude to open the project, or press `prefix+e` in
 the Claude pane.
 
+Popup size: `NVIM_POPUP_SIZE` (percent of the window area, default 98). The popup is centred with equal
+margins and never covers the tmux status bar.
+
 ## Test
 
 ```sh

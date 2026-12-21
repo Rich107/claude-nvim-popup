@@ -17,7 +17,12 @@ setup() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$TMUX_LOG"
 case "$1" in
-  display-message) printf 'fake-session\t\n' ;;
+  display-message)
+    case "$*" in
+      *client_width*) printf '158\t43\ton\ttop\n' ;;
+      *) printf 'fake-session\t\n' ;;
+    esac
+    ;;
   list-clients) [ -n "${FAKE_NO_CLIENT:-}" ] || printf '100\tfake-session\t\t/dev/fake-tty\n' ;;
   display-popup)
     shift
@@ -66,7 +71,7 @@ EOF
   [ "$(cat "$REPO/src/old.ts")" = "old" ]
 }
 
-@test "when the popup opens, it should be 98% of the screen on the client of the Claude pane" {
+@test "when the popup opens, it should be centred below the status bar on the client of the Claude pane" {
   # Arrange
   export NVIM_POPUP_NVIM="nvim --clean -n --headless -c q"
 
@@ -77,10 +82,21 @@ EOF
   local popup_call
   popup_call="$(grep '^display-popup' "$TMUX_LOG")"
   assert_contains "$popup_call" "-E"
-  assert_contains "$popup_call" "-w 98%"
-  assert_contains "$popup_call" "-h 98%"
+  assert_contains "$popup_call" "-w 154 -h 40 -x 2 -y 42"
   assert_contains "$popup_call" "-c /dev/fake-tty"
   assert_contains "$popup_call" "-d $REPO"
+}
+
+@test "when the screen size cannot be read, the popup should fall back to 98% centred by tmux" {
+  # Arrange
+  export NVIM_POPUP_NVIM="nvim --clean -n --headless -c q"
+  sed -i '' 's/\*client_width\*) printf .*;;/*client_width*) ;;/' "$FAKE_BIN/tmux"
+
+  # Act
+  run "$LAUNCHER" -C "$REPO" src/old.ts
+
+  # Assert
+  assert_contains "$(grep '^display-popup' "$TMUX_LOG")" "-w 98% -h 98%"
 }
 
 @test "when no tmux pane is known, it should fail with a clear message" {

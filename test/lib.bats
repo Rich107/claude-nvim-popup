@@ -322,3 +322,49 @@ setup() {
   assert_contains "$output" "--- a/src/old.ts"
   assert_contains "$output" "+++ /dev/null"
 }
+
+# --------------------------------------------------------- popup geometry
+
+@test "when the status bar is at the top, the popup should sit centred in the space below it" {
+  # Arrange
+  local width=158 height=43 status=on position=top
+
+  # Act
+  run np_popup_geometry "$width" "$height" "$status" "$position" 98
+
+  # Assert
+  [ "$output" = "154 40 2 42" ]
+}
+
+@test "when the status bar is at the bottom, the popup should sit centred in the space above it" {
+  # Arrange
+  local width=158 height=43 status=on position=bottom
+
+  # Act
+  run np_popup_geometry "$width" "$height" "$status" "$position" 98
+
+  # Assert
+  [ "$output" = "154 40 2 41" ]
+}
+
+@test "when there is no status bar, the popup should be centred on the whole terminal with a margin" {
+  # Arrange
+  local width=100 height=30 status=off position=top
+
+  # Act
+  run np_popup_geometry "$width" "$height" "$status" "$position" 98
+
+  # Assert
+  [ "$output" = "98 28 1 29" ]
+}
+
+@test "when the status bar is two lines tall, the popup should leave both lines visible" {
+  # Arrange
+  local width=100 height=40 status=2 position=top
+
+  # Act
+  run np_popup_geometry "$width" "$height" "$status" "$position" 90
+
+  # Assert
+  [ "$output" = "90 34 5 38" ]
+}

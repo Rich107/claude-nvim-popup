@@ -23,6 +23,8 @@
 # Exit: 0 ok (diff or nothing on stdout), 1 popup/nvim failed, 2 usage/env
 # (not in tmux, no client, popup did not open, bad dir).
 #
+# Size (env): NVIM_POPUP_SIZE percent of the window area (default 98).
+#
 # Test seams (env): NVIM_POPUP_TMUX (tmux command), NVIM_POPUP_PANE (target
 # pane, default $TMUX_PANE), NVIM_POPUP_NVIM, NVIM_POPUP_FZF.
 set -uo pipefail
@@ -126,11 +128,29 @@ else
   title=" nvim: $(np_relpath "$dir" "${files[0]}") +$((${#files[@]} - 1)) in harpoon "
 fi
 
+# Size and place the popup ourselves: tmux's own centring counts the status
+# bar as screen, which pushes a large popup over it. Fall back to tmux's
+# centring if the client size can't be read.
+size_pct="${NVIM_POPUP_SIZE:-98}"
+geometry=(-w "${size_pct}%" -h "${size_pct}%")
+client_size="$("${tmux_cmd[@]}" display-message -p -c "$client" \
+  "#{client_width}${tab}#{client_height}${tab}#{status}${tab}#{status-position}" 2>/dev/null)"
+if [ -n "$client_size" ]; then
+  IFS="$tab" read -r cw ch cstatus cpos <<<"$client_size"
+  case "$cw$ch" in
+    *[!0-9]* | '') ;;
+    *)
+      read -r gw gh gx gy <<<"$(np_popup_geometry "$cw" "$ch" "$cstatus" "$cpos" "$size_pct")"
+      geometry=(-w "$gw" -h "$gh" -x "$gx" -y "$gy")
+      ;;
+  esac
+fi
+
 # tmux expands formats (#{..}, #(cmd)) in -T and -d, so '#' is doubled there;
 # the inner script cds using NVIM_POPUP_DIR, which tmux passes verbatim.
 # Run in the background and `wait`, so a TERM can interrupt the wait.
 "${tmux_cmd[@]}" display-popup -E \
-  -w 98% -h 98% \
+  "${geometry[@]}" \
   -c "$client" -t "$pane" \
   -d "${dir//#/##}" \
   -T "${title//#/##}" \
