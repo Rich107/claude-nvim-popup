@@ -16,12 +16,17 @@ make_repo() {
   printf 'new\n' >"$REPO/src/new.ts"
   printf 'ignored\n' >"$REPO/debug.log"
   printf '*.log\n' >"$REPO/.gitignore"
-  touch -t 202601010000 "$REPO/src/old.ts" "$REPO/.gitignore"
+  touch -t 202512010000 "$REPO/.gitignore"
+  touch -t 202601010000 "$REPO/src/old.ts"
   touch -t 202602010000 "$REPO/src/mid.ts"
   touch -t 202603010000 "$REPO/src/new.ts"
   git -C "$REPO" add src/old.ts .gitignore
   git -C "$REPO" -c user.email=t@t -c user.name=t commit -qm init
 }
+
+# A stuck headless nvim (e.g. waiting on an error prompt) fails one test
+# instead of hanging the suite. Override for slow machines.
+export BATS_TEST_TIMEOUT="${BATS_TEST_TIMEOUT:-30}"
 
 # nvim that ignores the user's config and swap files, so tests are hermetic.
 export NVIM_POPUP_NVIM="nvim --clean -n"

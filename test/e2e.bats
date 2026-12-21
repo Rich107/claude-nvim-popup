@@ -25,6 +25,10 @@ setup() {
   wait_for 'tmux -L "$SOCK" list-clients | grep -q attached'
 
   OUT="$BATS_TEST_TMPDIR/out"
+  # nvim drops this file once it has started, so keys are only typed when
+  # nvim can receive them.
+  READY="$BATS_TEST_TMPDIR/nvim-ready"
+  export NVIM_POPUP_NVIM="nvim --clean -n --cmd \"au VimEnter * call writefile([], '$READY')\""
 }
 
 teardown() {
@@ -33,10 +37,10 @@ teardown() {
   pkill -f "tail -n \+1 -f $KEYS" 2>/dev/null || true
 }
 
-# wait_for <shell condition> — poll up to ~5s.
+# wait_for <shell condition> — poll up to E2E_WAIT_SECONDS (default 10s).
 wait_for() {
   local i
-  for i in $(seq 1 50); do
+  for i in $(seq 1 $((${E2E_WAIT_SECONDS:-10} * 10))); do
     eval "$1" && return 0
     sleep 0.1
   done
@@ -46,13 +50,18 @@ wait_for() {
 
 type_keys() { printf '%b' "$1" >>"$KEYS"; sleep 0.4; }
 
-# Start the launcher in the background and wait until its popup program
-# (nvim or fzf) has had time to draw.
+# Start the launcher in the background and wait until nvim (file given) or
+# fzf (picker) is actually running inside the popup.
 start_launcher() {
   "$LAUNCHER" "$@" >"$OUT" 2>&1 3>&- &
   LAUNCHER_PID=$!
-  wait_for 'ls "$TMPDIR"/nvim-popup.*/files >/dev/null 2>&1'
-  sleep 1.2
+  wait_for '[ -e "$READY" ] || pgrep -f "fzf --delimiter" >/dev/null'
+  sleep 0.3
+}
+
+wait_nvim_ready() {
+  wait_for '[ -e "$READY" ]'
+  sleep 0.3
 }
 
 launcher_running() { kill -0 "$LAUNCHER_PID" 2>/dev/null; }
@@ -74,8 +83,6 @@ wait_launcher_done() {
 
   # Assert
   launcher_running
-  type_keys ':q\r'
-  wait_launcher_done
 }
 
 @test "when the user edits and saves with :wq, the popup should close and print the diff" {
@@ -138,7 +145,7 @@ wait_launcher_done() {
 
   # Act
   type_keys '\r'
-  sleep 0.5
+  wait_nvim_ready
   type_keys 'Gopicked\033:wq\r'
   wait_launcher_done
 
@@ -159,7 +166,7 @@ wait_launcher_done() {
   wait_launcher_done
 
   # Assert
-  wait_for '! pgrep -f "NVIM_POPUP_STATE=$state" >/dev/null && ! pgrep -f "nvim --clean -n -- src/old.ts" >/dev/null'
+  wait_for '! pgrep -f "NVIM_POPUP_STATE=$state" >/dev/null && ! pgrep -f "$READY" >/dev/null'
 }
 
 @test "when a popup is already open, a second launch should fail instead of reporting no changes" {
@@ -174,6 +181,4 @@ wait_launcher_done() {
   [ "$status" -eq 2 ]
   assert_contains "$output" "popup did not open"
   LAUNCHER_PID="$first_pid"
-  type_keys ':q\r'
-  wait_launcher_done
 }

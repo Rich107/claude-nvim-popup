@@ -30,7 +30,7 @@ directory), not the shell's current dir.
 **No clear file** → no file args; pass the files mentioned in this conversation
 as picker candidates with `-c`, most relevant first (up to ~10). The user gets
 a searchable fzf picker (with preview): your candidates first, then files with
-uncommitted changes, then recently edited files, 25 rows max. Single select;
+uncommitted changes (incl. untracked), then recently edited files, 25 rows max. Single select;
 `Esc` cancels.
 
 ```bash
@@ -40,7 +40,8 @@ uncommitted changes, then recently edited files, 25 rows max. Single select;
 **Several files** only when the user asks for more than one: pass them all as
 file args. nvim shows the first, and every file is put at the front of the
 user's harpoon list for this cwd (`<A-h/j/k/l>` = slots 1–4), so `:q` still
-closes the popup. The diff covers all of them.
+closes the popup. The diff covers all of them. Harpoon saves this, so the
+files stay at the front of the user's harpoon list after the popup closes.
 
 Paths may be relative to `-C` or absolute. A path that does not exist yet opens
 as a new file.
@@ -76,15 +77,17 @@ Read the task's output (stdout + stderr) and exit code:
   small), bad dir. Relay the message; do not retry unless asked. If it says
   the pane was not found and the Bash sandbox is on, rerun with the sandbox
   disabled (it needs the tmux socket).
-- **Exit 1** → the popup or nvim failed (e.g. fzf missing, nvim failed to
-  start). Relay the message.
+- **Exit 1** → the popup, picker or nvim failed (fzf missing or erroring,
+  nvim failed to start). Relay the message. (nvim missing from PATH entirely
+  is caught earlier and exits 2.)
 - **Exit 143** → the task was stopped; the popup was closed with it, and any
   edits the user saved are on disk but were not diffed. Say so.
 
 The diff covers only the files the popup opened. Edits to other files the user
 opens from inside nvim (`:e`, telescope) are not reported. Anything else that
 writes those files while the popup is open (a formatter, git) shows up in the
-diff too.
+diff too, including a deletion (`+++ /dev/null`). Picker ordering uses BSD
+`stat`, so this is macOS-only.
 
 ## Tests
 

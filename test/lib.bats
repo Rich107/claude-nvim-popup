@@ -24,7 +24,10 @@ setup() {
   [ "${lines[1]}" = $'ai\tsrc/old.ts' ]
 }
 
-@test "when listing repo files, they should follow the AI files, most recently edited first" {
+@test "when no files come from the conversation, it should list the most recently edited files first" {
+  # Arrange
+  # (setup made src/new.ts newest, then src/mid.ts)
+
   # Act
   run np_candidates "$REPO" 25
 
@@ -34,8 +37,11 @@ setup() {
 }
 
 @test "when a file was passed by the AI, it should not appear again under recent" {
+  # Arrange
+  local ai_file=src/new.ts
+
   # Act
-  run np_candidates "$REPO" 25 src/new.ts
+  run np_candidates "$REPO" 25 "$ai_file"
 
   # Assert
   [ "$(printf '%s\n' "$output" | grep -c 'src/new.ts')" -eq 1 ]
@@ -43,6 +49,9 @@ setup() {
 }
 
 @test "when the repo has git-ignored files, they should be left out" {
+  # Arrange
+  # (setup made debug.log, ignored by *.log)
+
   # Act
   run np_candidates "$REPO" 25
 
@@ -63,16 +72,22 @@ setup() {
 }
 
 @test "when the AI passes an absolute path inside the working dir, it should be shown relative" {
+  # Arrange
+  local abs="$REPO/src/mid.ts"
+
   # Act
-  run np_candidates "$REPO" 25 "$REPO/src/mid.ts"
+  run np_candidates "$REPO" 25 "$abs"
 
   # Assert
   [ "${lines[0]}" = $'ai\tsrc/mid.ts' ]
 }
 
 @test "when the AI passes a file that does not exist, it should be dropped" {
+  # Arrange
+  local missing=src/missing.ts
+
   # Act
-  run np_candidates "$REPO" 25 src/missing.ts src/mid.ts
+  run np_candidates "$REPO" 25 "$missing" src/mid.ts
 
   # Assert
   refute_contains "$output" "missing.ts"
@@ -185,16 +200,22 @@ setup() {
 # --------------------------------------------------------------- nvim args
 
 @test "when one file is opened, nvim should not touch harpoon" {
+  # Arrange
+  local file=src/old.ts
+
   # Act
-  run np_nvim_args src/old.ts
+  run np_nvim_args "$file"
 
   # Assert
   [ -z "$output" ]
 }
 
 @test "when several files are opened, they should go to the front of the harpoon list so slots 1-4 reach them" {
+  # Arrange
+  local first=src/old.ts second=src/mid.ts
+
   # Act
-  run np_nvim_args src/old.ts src/mid.ts
+  run np_nvim_args "$first" "$second"
 
   # Assert
   assert_contains "$output" "harpoon"
@@ -203,8 +224,11 @@ setup() {
 }
 
 @test "when a file name contains Lua syntax, it should never be spliced into the nvim command" {
+  # Arrange
+  local hostile="x]==]}) os.exit(1) --.ts"
+
   # Act
-  run np_nvim_args src/old.ts "x]==]}) os.exit(1) --.ts"
+  run np_nvim_args src/old.ts "$hostile"
 
   # Assert
   refute_contains "$output" "os.exit"
@@ -212,8 +236,11 @@ setup() {
 }
 
 @test "when several files are opened by absolute path, harpoon should get paths relative to the working dir" {
+  # Arrange
+  local abs="$REPO/src/old.ts"
+
   # Act
-  run np_harpoon_list "$REPO" "$REPO/src/old.ts" ./src/mid.ts
+  run np_harpoon_list "$REPO" "$abs" ./src/mid.ts
 
   # Assert
   [ "${lines[0]}" = "src/old.ts" ]
@@ -256,4 +283,42 @@ setup() {
 
   # Assert
   [ "${lines[0]}" = $'recent\tsrc/new.ts' ]
+}
+
+@test "when the conversation names more than 25 files, it should show exactly the first 25 of them" {
+  # Arrange
+  local ai=() i
+  for i in $(seq 1 30); do printf 'x\n' >"$REPO/src/ai$i.ts"; ai+=("src/ai$i.ts"); done
+
+  # Act
+  run np_candidates "$REPO" 25 "${ai[@]}"
+
+  # Assert
+  [ "${#lines[@]}" -eq 25 ]
+  [ "${lines[24]}" = $'ai\tsrc/ai25.ts' ]
+}
+
+@test "when listing files, it should show conversation files then every other file newest first" {
+  # Arrange
+  local ai_file=src/mid.ts
+
+  # Act
+  run np_candidates "$REPO" 25 "$ai_file"
+
+  # Assert
+  [ "$output" = $'ai\tsrc/mid.ts\nrecent\tsrc/new.ts\nrecent\tsrc/old.ts\nrecent\t.gitignore' ]
+}
+
+@test "when the user deletes the file, the diff should show it as removed" {
+  # Arrange
+  local state="$BATS_TEST_TMPDIR/state"
+  np_snapshot "$state" "$REPO" src/old.ts
+  rm "$REPO/src/old.ts"
+
+  # Act
+  run np_diff "$state"
+
+  # Assert
+  assert_contains "$output" "--- a/src/old.ts"
+  assert_contains "$output" "+++ /dev/null"
 }

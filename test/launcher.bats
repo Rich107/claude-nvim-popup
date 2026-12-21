@@ -108,8 +108,11 @@ EOF
 }
 
 @test "when the working dir does not exist, it should fail with a clear message" {
+  # Arrange
+  local missing="$BATS_TEST_TMPDIR/nope"
+
   # Act
-  run "$LAUNCHER" -C "$BATS_TEST_TMPDIR/nope" src/old.ts
+  run "$LAUNCHER" -C "$missing" src/old.ts
 
   # Assert
   [ "$status" -eq 2 ]
@@ -160,10 +163,11 @@ EOF
   run "$LAUNCHER" -C "$REPO"
 
   # Assert
-  run cat "$BATS_TEST_TMPDIR/fzf.args"
-  assert_contains "$output" "--preview"
-  refute_contains "$output" "--multi"
-  assert_contains "$output" "esc:abort"
+  local args
+  args="$(cat "$BATS_TEST_TMPDIR/fzf.args")"
+  assert_contains "$args" "--preview"
+  refute_contains "$args" "--multi"
+  assert_contains "$args" "esc:abort"
 }
 
 @test "when the popup never starts (e.g. another popup is already open), it should fail instead of reporting no changes" {
@@ -297,10 +301,84 @@ FAKE
 }
 
 @test "when asked for help, it should print only the usage" {
+  # Arrange
+  local flag=-h
+
   # Act
-  run "$LAUNCHER" -h
+  run "$LAUNCHER" "$flag"
 
   # Assert
   [ "$status" -eq 0 ]
   refute_contains "$output" "set -uo"
+}
+
+@test "when the picker itself errors, it should fail instead of looking like a cancel" {
+  # Arrange
+  export NVIM_POPUP_FZF="$FAKE_BIN/fzf"
+  printf '#!/usr/bin/env bash\ncat >/dev/null\necho "fzf: bad option" >&2\nexit 2\n' >"$FAKE_BIN/fzf"
+  chmod +x "$FAKE_BIN/fzf"
+
+  # Act
+  run "$LAUNCHER" -C "$REPO"
+
+  # Assert
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "picker failed"
+}
+
+@test "when several tmux clients view the session, it should open on the most recently used one" {
+  # Arrange
+  cat >"$FAKE_BIN/tmux" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$TMUX_LOG"
+case "$1" in
+  display-message) printf 'fake-session\t\n' ;;
+  list-clients) printf '200\tfake-session\t\t/dev/a\n900\tfake-session\t\t/dev/b\n500\tfake-session\t\t/dev/c\n' ;;
+  display-popup) exit 0 ;;
+esac
+FAKE
+
+  # Act
+  run "$LAUNCHER" -C "$REPO" src/old.ts
+
+  # Assert
+  assert_contains "$(grep '^display-popup' "$TMUX_LOG")" "-c /dev/b"
+}
+
+@test "when given an unknown option, it should fail with a clear message" {
+  # Arrange
+  local bad=--frobnicate
+
+  # Act
+  run "$LAUNCHER" "$bad"
+
+  # Assert
+  [ "$status" -eq 2 ]
+  assert_contains "$output" "unknown option"
+}
+
+@test "when -c has no file after it, it should fail with a clear message" {
+  # Arrange
+  local dir="$REPO"
+
+  # Act
+  run "$LAUNCHER" -C "$dir" -c
+
+  # Assert
+  [ "$status" -eq 2 ]
+  assert_contains "$output" "-c needs a file"
+}
+
+@test "when the popup closes, it should leave no temp files behind" {
+  # Arrange
+  export TMPDIR="$BATS_TEST_TMPDIR/tmp"
+  mkdir -p "$TMPDIR"
+  export NVIM_POPUP_NVIM="nvim --clean -n --headless -c q"
+
+  # Act
+  run "$LAUNCHER" -C "$REPO" src/old.ts
+
+  # Assert
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -d "$TMPDIR"/nvim-popup.* 2>/dev/null)" ]
 }

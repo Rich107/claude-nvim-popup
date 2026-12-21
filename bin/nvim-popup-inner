@@ -58,6 +58,10 @@ pick_file() {
       --preview-window 'right,60%' \
       --bind 'esc:abort' |
     cut -f2-
+  # fzf: 0 picked, 1 no match, 130 Esc/abort (both = cancel), 2 error.
+  local rc="${PIPESTATUS[1]}"
+  [ "$rc" -eq 2 ] && fail "picker failed (fzf exit $rc)"
+  return 0
 }
 
 read_lines "$state/files"
