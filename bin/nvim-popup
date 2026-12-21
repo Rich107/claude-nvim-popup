@@ -13,6 +13,19 @@
 #   nvim-popup --project [-C DIR]        open `nvim .` on the project (git
 #                                        repo); diff covers every file changed
 #
+# Diff mode (git repo) shows a diff for the user to review, in diffview.nvim
+# when it can be loaded, else a read-only patch with a quickfix file list.
+# Any PATHs limit it. Output: a diff of edits the user saved to the working
+# tree while viewing (as --project), or nothing.
+#   nvim-popup --diff [-C DIR] [PATH...]          uncommitted changes (staged,
+#                                                 unstaged and untracked)
+#   nvim-popup --branch [--base REF] [PATH...]    commits on this branch since
+#                                                 it left REF (default:
+#                                                 origin/main or similar)
+#   nvim-popup --rev REV|A..B|A...B [PATH...]     one commit, or a range
+#   nvim-popup --pr N [PATH...]                   GitHub PR N (via gh); fetches
+#                                                 its head without a checkout
+#
 #   --inbox  (tmux key) save a non-empty diff for the Claude pane instead of
 #            printing it; the nvim-popup-hook adds it to the next prompt
 #
@@ -21,12 +34,15 @@
 #   -c FILE  picker candidate (repeatable); ignored when FILEs are given
 #
 # Exit: 0 ok (diff or nothing on stdout), 1 popup/nvim failed, 2 usage/env
-# (not in tmux, no client, popup did not open, bad dir).
+# (not in tmux, no client, popup did not open, bad dir, not a git repo,
+# unknown ref or PR, gh missing or not logged in), 3 diff mode found no
+# differences (no popup opened).
 #
 # Size (env): NVIM_POPUP_SIZE percent of the window area (default 98).
+# Diff view (env): NVIM_POPUP_DIFF_UI auto (default) | diffview | builtin.
 #
 # Test seams (env): NVIM_POPUP_TMUX (tmux command), NVIM_POPUP_PANE (target
-# pane, default $TMUX_PANE), NVIM_POPUP_NVIM, NVIM_POPUP_FZF.
+# pane, default $TMUX_PANE), NVIM_POPUP_NVIM, NVIM_POPUP_FZF, NVIM_POPUP_GH.
 set -uo pipefail
 
 self_dir="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,12 +68,32 @@ dir="$PWD"
 candidates=()
 files=()
 project=0
+diff_kind=
+diff_arg=
+
+# set_diff KIND [ARG] — select a diff kind; --diff alone means worktree and
+# gives way to a more specific one; two specific ones are a usage error.
+set_diff() {
+  if [ -n "$diff_kind" ] && [ "$diff_kind" != worktree ] && [ "$1" != worktree ] &&
+    { [ "$diff_kind" != "$1" ] || [ "$1" != branch ]; }; then
+    die "use only one of --branch/--base, --rev, --pr"
+  fi
+  [ "$1" = worktree ] && [ -n "$diff_kind" ] && return 0
+  diff_kind="$1"
+  [ $# -ge 2 ] && diff_arg="$2"
+  return 0
+}
 # Word-split on purpose: tests pass "tmux -L <socket>".
 read -r -a tmux_cmd <<<"${NVIM_POPUP_TMUX:-tmux}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) project=1; shift ;;
     --inbox) inbox_mode=1; shift ;;
+    --diff) set_diff worktree; shift ;;
+    --branch) set_diff branch; shift ;;
+    --base) [ $# -ge 2 ] || die "--base needs a ref"; set_diff branch "$2"; shift 2 ;;
+    --rev) [ $# -ge 2 ] || die "--rev needs a commit or range"; set_diff rev "$2"; shift 2 ;;
+    --pr) [ $# -ge 2 ] || die "--pr needs a PR number"; set_diff pr "$2"; shift 2 ;;
     -C) [ $# -ge 2 ] || die "-C needs a directory"; dir="$2"; shift 2 ;;
     -c) [ $# -ge 2 ] || die "-c needs a file"; candidates+=("$2"); shift 2 ;;
     -h | --help) usage; exit 0 ;;
@@ -74,6 +110,14 @@ if [ "$project" = 1 ]; then
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
     die "--project needs a git repo: $dir"
 fi
+if [ -n "$diff_kind" ]; then
+  [ "$project" = 0 ] || die "--project and diff mode cannot be combined"
+  git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
+    die "diff mode needs a git repo: $dir"
+fi
+mode=files
+[ "$project" = 1 ] && mode=project
+[ -n "$diff_kind" ] && mode="diff"
 
 pane="${NVIM_POPUP_PANE:-${TMUX_PANE:-}}"
 [ -n "$pane" ] || die "not running inside tmux (TMUX_PANE is unset)"
@@ -117,9 +161,41 @@ trap on_signal TERM INT HUP
 [ "${#files[@]}" -gt 0 ] && printf '%s\n' "${files[@]}" >"$state/files"
 [ "${#candidates[@]}" -gt 0 ] && printf '%s\n' "${candidates[@]}" >"$state/candidates"
 
-if [ "$project" = 1 ]; then
+snap_dir="$dir"
+if [ "$mode" = project ]; then
   title=" nvim: $(basename "$dir") (project) "
   before="$(np_project_snapshot "$dir")" || die "could not snapshot the project"
+elif [ "$mode" = diff ]; then
+  # Resolve what to show, and refuse to open a popup with nothing in it.
+  np_diff_target "$dir" "$diff_kind" "$diff_arg" || die "$NP_ERR"
+  # Snapshot the whole repo (not just DIR): it is the working-tree side of
+  # an uncommitted diff, and the baseline for edits the user saves.
+  snap_dir="$(git -C "$dir" rev-parse --show-toplevel)" || die "cannot find the repo root of $dir"
+  before="$(np_project_snapshot "$snap_dir")" || die "could not snapshot the project"
+  np_diff_patch "$dir" "$NP_LEFT" "${NP_RIGHT:-$before}" ${files[@]+"${files[@]}"} \
+    >"$state/diff.patch" 2>"$state/diff.err" ||
+    die "git diff failed: $(head -n 1 "$state/diff.err")"
+  if [ ! -s "$state/diff.patch" ]; then
+    msg="no differences to show: $NP_LABEL"
+    [ "${#files[@]}" -gt 0 ] && msg="$msg (limited to ${files[*]})"
+    printf 'nvim-popup: %s\n' "$msg" >&2
+    [ "$inbox_mode" = 1 ] && "${tmux_cmd[@]}" display-message -d 5000 "nvim-popup: $msg" 2>/dev/null
+    exit 3
+  fi
+  if [ -n "$NP_RIGHT" ]; then
+    printf '%s..%s\n' "$NP_LEFT" "$NP_RIGHT" >"$state/diff_rev"
+  else
+    : >"$state/diff_rev"
+  fi
+  cp "$state/files" "$state/diff_paths"
+  : >"$state/diff_opts"
+  # diffview lists every untracked file even when paths are given, so hide
+  # untracked files when none of them fall within the paths.
+  if [ -z "$NP_RIGHT" ] && [ "${#files[@]}" -gt 0 ] &&
+    [ -z "$(git -C "$dir" ls-files --others --exclude-standard -- "${files[@]}" 2>/dev/null)" ]; then
+    printf '%s\n' "--untracked-files=no" >"$state/diff_opts"
+  fi
+  title=" diff: $NP_LABEL · :qa closes "
 elif [ "${#files[@]}" -eq 0 ]; then
   title=" pick a file "
 elif [ "${#files[@]}" -eq 1 ]; then
@@ -156,7 +232,8 @@ fi
   -T "${title//#/##}" \
   -S 'fg=#cdd6f4,bg=#1e1e2e' -s 'fg=#89b4fa' -b rounded \
   -e "NVIM_POPUP_STATE=$state" \
-  -e "NVIM_POPUP_MODE=$([ "$project" = 1 ] && echo project || echo files)" \
+  -e "NVIM_POPUP_MODE=$mode" \
+  -e "NVIM_POPUP_DIFF_UI=${NVIM_POPUP_DIFF_UI:-auto}" \
   -e "NVIM_POPUP_DIR=$dir" \
   -e "NVIM_POPUP_LIB=$lib" \
   -e "NVIM_POPUP_NVIM=$nvim_cmd" \
@@ -175,9 +252,9 @@ if [ ! -f "$state/started" ]; then
   die "popup did not open (tmux exit $popup_rc; another popup may already be open on this client, or the terminal is too small)"
 fi
 
-if [ "$project" = 1 ]; then
-  after="$(np_project_snapshot "$dir")" || die "could not snapshot the project"
-  np_project_diff "$dir" "$before" "$after" >"$state/out"
+if [ "$mode" != files ]; then
+  after="$(np_project_snapshot "$snap_dir")" || die "could not snapshot the project"
+  np_project_diff "$snap_dir" "$before" "$after" >"$state/out"
 else
   np_diff "$state" >"$state/out"
 fi

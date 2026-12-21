@@ -8,9 +8,9 @@ default:
 test:
     bats test
 
-# Run the lib and launcher tests
+# Run the lib, launcher, project and diff tests
 test-unit:
-    bats test/lib.bats test/launcher.bats test/project.bats
+    bats test/lib.bats test/launcher.bats test/project.bats test/diff.bats
 
 # Run the end-to-end tests (private tmux -L socket)
 test-e2e:

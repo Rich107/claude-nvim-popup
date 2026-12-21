@@ -216,3 +216,36 @@ wait_launcher_done() {
   assert_contains "$output" "+from the key"
   [ ! -s "$OUT" ]
 }
+
+@test "when the user reviews uncommitted changes in the plain diff view, :q should close the popup with nothing to report" {
+  # Arrange
+  export NVIM_POPUP_DIFF_UI=builtin
+  printf 'old\nchanged\n' >"$REPO/src/old.ts"
+  start_launcher --diff -C "$REPO"
+
+  # Act
+  type_keys ']q'
+  type_keys ':q\r'
+  wait_launcher_done
+
+  # Assert
+  [ ! -s "$OUT" ]
+}
+
+@test "when the user closes diffview in the popup, the popup should close" {
+  # Arrange
+  local lazy="$HOME/.local/share/nvim/lazy"
+  [ -d "$lazy/diffview.nvim" ] && [ -d "$lazy/plenary.nvim" ] || skip "diffview.nvim not installed"
+  export NVIM_POPUP_NVIM="$NVIM_POPUP_NVIM --cmd 'set rtp^=$lazy/plenary.nvim,$lazy/diffview.nvim'"
+  export NVIM_POPUP_DIFF_UI=auto
+  printf 'old\nchanged\n' >"$REPO/src/old.ts"
+  start_launcher --diff -C "$REPO"
+  sleep 1
+
+  # Act
+  type_keys ':DiffviewClose\r'
+  wait_launcher_done
+
+  # Assert
+  [ ! -s "$OUT" ]
+}

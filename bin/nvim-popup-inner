@@ -8,12 +8,14 @@
 #      Esc belongs to nvim.
 #
 # Inputs (env, set by the launcher via display-popup -e):
-#   NVIM_POPUP_MODE   "files" (default) or "project" (open `nvim .`)
+#   NVIM_POPUP_MODE   "files" (default), "project" (open `nvim .`) or "diff"
+#                     (run lib/nvim-popup-diff.lua: diffview or a plain diff)
 #   NVIM_POPUP_STATE  state dir holding `files` and `candidates` (one per line)
 #   NVIM_POPUP_DIR    working dir (not taken from -d: tmux expands '#' there)
 #   NVIM_POPUP_LIB    path to lib/nvim-popup.sh
 #   NVIM_POPUP_NVIM   nvim command, shell-quoted (eval'd; may carry flags)
 #   NVIM_POPUP_FZF    fzf executable path
+#   NVIM_POPUP_DIFF_UI  diff mode view: auto | diffview | builtin
 set -uo pipefail
 
 state="${NVIM_POPUP_STATE:?}"
@@ -68,6 +70,20 @@ pick_file() {
 if [ "${NVIM_POPUP_MODE:-files}" = project ]; then
   # Project mode: the launcher snapshots the whole project; just open it.
   eval "${NVIM_POPUP_NVIM:-nvim}" -- .
+  rc=$?
+  case "$rc" in
+    126 | 127) fail "nvim failed to start (exit $rc): ${NVIM_POPUP_NVIM:-nvim}" ;;
+  esac
+  exit 0
+fi
+
+if [ "${NVIM_POPUP_MODE:-files}" = diff ]; then
+  # Diff mode: the launcher wrote the target into the state dir; the Lua
+  # opens diffview (or the plain patch) and reads it from there.
+  NVIM_POPUP_DIFF_LUA="$(dirname -- "$NVIM_POPUP_LIB")/nvim-popup-diff.lua"
+  export NVIM_POPUP_DIFF_LUA
+  [ -f "$NVIM_POPUP_DIFF_LUA" ] || fail "cannot find $NVIM_POPUP_DIFF_LUA"
+  eval "${NVIM_POPUP_NVIM:-nvim}" -c "'lua dofile(vim.env.NVIM_POPUP_DIFF_LUA)'"
   rc=$?
   case "$rc" in
     126 | 127) fail "nvim failed to start (exit $rc): ${NVIM_POPUP_NVIM:-nvim}" ;;
