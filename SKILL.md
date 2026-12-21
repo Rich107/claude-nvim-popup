@@ -1,13 +1,13 @@
 ---
 name: nvim-popup
-description: Open a file in nvim in a 90% tmux popup so the USER can read or edit it themselves; you get back a diff of any edits they saved. Use when the user wants to see or edit a file themselves — "show me that file", "open it in nvim", "pop it up", "let me edit it", "open that in a popup" — or invokes /nvim-popup. Not for requests where the user wants you to review or explain a file. Usually the file just discussed; with no clear file, shows an fzf picker of conversation files then recently edited files.
+description: Open a file in nvim in a 98% tmux popup so the USER can read or edit it themselves; you get back a diff of any edits they saved. Use when the user wants to see or edit a file themselves — "show me that file", "open it in nvim", "pop it up", "let me edit it", "open that in a popup" — or invokes /nvim-popup. Not for requests where the user wants you to review or explain a file. Usually the file just discussed; with no clear file, shows an fzf picker of conversation files then recently edited files.
 argument-hint: "[file...]"
 allowed-tools: Bash(~/.claude/skills/nvim-popup/bin/nvim-popup:*)
 ---
 
 # nvim-popup
 
-Opens nvim in a tmux popup (90% of the screen) over the user's Claude Code pane.
+Opens nvim in a tmux popup (98% of the screen) over the user's Claude Code pane.
 The popup closes only when the user quits nvim (`:q`, `:wq`, `:x`, ...); `Esc`
 belongs to nvim. When it closes, the tool prints a unified diff of everything
 the user changed and saved, or **nothing** if they changed nothing.

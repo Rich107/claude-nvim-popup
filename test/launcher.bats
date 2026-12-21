@@ -66,7 +66,7 @@ EOF
   [ "$(cat "$REPO/src/old.ts")" = "old" ]
 }
 
-@test "when the popup opens, it should be 90% of the screen on the client of the Claude pane" {
+@test "when the popup opens, it should be 98% of the screen on the client of the Claude pane" {
   # Arrange
   export NVIM_POPUP_NVIM="nvim --clean -n --headless -c q"
 
@@ -77,8 +77,8 @@ EOF
   local popup_call
   popup_call="$(grep '^display-popup' "$TMUX_LOG")"
   assert_contains "$popup_call" "-E"
-  assert_contains "$popup_call" "-w 90%"
-  assert_contains "$popup_call" "-h 90%"
+  assert_contains "$popup_call" "-w 98%"
+  assert_contains "$popup_call" "-h 98%"
   assert_contains "$popup_call" "-c /dev/fake-tty"
   assert_contains "$popup_call" "-d $REPO"
 }

@@ -1,6 +1,6 @@
 # claude-nvim-popup
 
-A Claude Code skill that opens a file in nvim in a 90% tmux popup over your Claude Code pane. Read or
+A Claude Code skill that opens a file in nvim in a 98% tmux popup over your Claude Code pane. Read or
 edit the file, quit nvim, and Claude gets back a unified diff of the edits you saved (or nothing if you
 changed nothing). With no file given, it shows an fzf picker of files from the conversation, then
 recently edited files.

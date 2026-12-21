@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# nvim-popup — open files in nvim inside a 90% tmux popup over the Claude Code
+# nvim-popup — open files in nvim inside a 98% tmux popup over the Claude Code
 # pane, wait for the user to quit nvim, then print a unified diff of whatever
 # they changed. Prints nothing when nothing changed (or the picker was
 # cancelled).
@@ -130,7 +130,7 @@ fi
 # the inner script cds using NVIM_POPUP_DIR, which tmux passes verbatim.
 # Run in the background and `wait`, so a TERM can interrupt the wait.
 "${tmux_cmd[@]}" display-popup -E \
-  -w 90% -h 90% \
+  -w 98% -h 98% \
   -c "$client" -t "$pane" \
   -d "${dir//#/##}" \
   -T "${title//#/##}" \
