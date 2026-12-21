@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# nvim-popup — open files in nvim inside a 90% tmux popup over the Claude Code
+# pane, wait for the user to quit nvim, then print a unified diff of whatever
+# they changed. Prints nothing when nothing changed (or the picker was
+# cancelled).
+#
+# Usage:
+#   nvim-popup [-C DIR] FILE...          open FILE(s); only the first is shown,
+#                                        all are put at the front of harpoon
+#   nvim-popup [-C DIR] [-c FILE]...     no FILE: fzf picker; -c FILEs (files
+#                                        from the conversation) are listed
+#                                        first, then recently edited files
+#
+#   -C DIR   working dir for the popup and nvim (default: $PWD); relative
+#            FILEs resolve against it
+#   -c FILE  picker candidate (repeatable); ignored when FILEs are given
+#
+# Exit: 0 ok (diff or nothing on stdout), 1 popup/nvim failed, 2 usage/env
+# (not in tmux, no client, popup did not open, bad dir).
+#
+# Test seams (env): NVIM_POPUP_TMUX (tmux command), NVIM_POPUP_PANE (target
+# pane, default $TMUX_PANE), NVIM_POPUP_NVIM, NVIM_POPUP_FZF.
+set -uo pipefail
+
+self_dir="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+lib="$self_dir/../lib/nvim-popup.sh"
+inner="$self_dir/nvim-popup-inner"
+# shellcheck source=../lib/nvim-popup.sh
+source "$lib"
+
+die() {
+  printf 'nvim-popup: %s\n' "$*" >&2
+  exit 2
+}
+
+# Print the leading comment block (minus the shebang) as help.
+usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; }
+
+dir="$PWD"
+candidates=()
+files=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -C) [ $# -ge 2 ] || die "-C needs a directory"; dir="$2"; shift 2 ;;
+    -c) [ $# -ge 2 ] || die "-c needs a file"; candidates+=("$2"); shift 2 ;;
+    -h | --help) usage; exit 0 ;;
+    --) shift; files+=("$@"); break ;;
+    -*) die "unknown option: $1" ;;
+    *) files+=("$1"); shift ;;
+  esac
+done
+
+[ -d "$dir" ] || die "working dir not found: $dir"
+dir="$(CDPATH='' cd -- "$dir" && pwd)"
+
+pane="${NVIM_POPUP_PANE:-${TMUX_PANE:-}}"
+[ -n "$pane" ] || die "not running inside tmux (TMUX_PANE is unset)"
+
+# Word-split on purpose: tests pass "tmux -L <socket>".
+read -r -a tmux_cmd <<<"${NVIM_POPUP_TMUX:-tmux}"
+tab="$(printf '\t')"
+
+pane_info="$("${tmux_cmd[@]}" display-message -p -t "$pane" "#{session_name}${tab}#{session_group}" 2>/dev/null)"
+[ -n "$pane_info" ] || die "tmux pane $pane not found"
+session="${pane_info%%"$tab"*}"
+group="${pane_info#*"$tab"}"
+
+# The client most recently active on the pane's session (or any session in
+# its group) is the screen the user is looking at.
+client="$("${tmux_cmd[@]}" list-clients -F "#{client_activity}${tab}#{session_name}${tab}#{session_group}${tab}#{client_name}" 2>/dev/null |
+  awk -F '\t' -v s="$session" -v g="$group" '$2 == s || (g != "" && $3 == g)' |
+  sort -t "$tab" -k1,1rn | head -n 1 | cut -f4-)"
+[ -n "$client" ] || die "no tmux client attached to session '$session'"
+
+if [ -n "${NVIM_POPUP_NVIM:-}" ]; then
+  nvim_cmd="$NVIM_POPUP_NVIM"
+else
+  nvim_path="$(command -v nvim)" || die "nvim not found on PATH"
+  nvim_cmd="$(printf '%q' "$nvim_path")"
+fi
+fzf_cmd="${NVIM_POPUP_FZF:-$(command -v fzf || echo fzf)}"
+
+state="$(mktemp -d "${TMPDIR:-/tmp}/nvim-popup.XXXXXX")"
+popup_pid=
+cleanup() { rm -rf "$state"; }
+# If Claude Code stops this task, close the popup too rather than leaving an
+# nvim whose edits would never be reported.
+on_signal() {
+  [ -n "$popup_pid" ] && "${tmux_cmd[@]}" display-popup -C -c "$client" 2>/dev/null
+  exit 143
+}
+trap cleanup EXIT
+trap on_signal TERM INT HUP
+
+: >"$state/files"
+: >"$state/candidates"
+[ "${#files[@]}" -gt 0 ] && printf '%s\n' "${files[@]}" >"$state/files"
+[ "${#candidates[@]}" -gt 0 ] && printf '%s\n' "${candidates[@]}" >"$state/candidates"
+
+if [ "${#files[@]}" -eq 0 ]; then
+  title=" pick a file "
+elif [ "${#files[@]}" -eq 1 ]; then
+  title=" nvim: $(np_relpath "$dir" "${files[0]}") "
+else
+  title=" nvim: $(np_relpath "$dir" "${files[0]}") +$((${#files[@]} - 1)) in harpoon "
+fi
+
+# tmux expands formats (#{..}, #(cmd)) in -T and -d, so '#' is doubled there;
+# the inner script cds using NVIM_POPUP_DIR, which tmux passes verbatim.
+# Run in the background and `wait`, so a TERM can interrupt the wait.
+"${tmux_cmd[@]}" display-popup -E \
+  -w 90% -h 90% \
+  -c "$client" -t "$pane" \
+  -d "${dir//#/##}" \
+  -T "${title//#/##}" \
+  -S 'fg=#cdd6f4,bg=#1e1e2e' -s 'fg=#89b4fa' -b rounded \
+  -e "NVIM_POPUP_STATE=$state" \
+  -e "NVIM_POPUP_DIR=$dir" \
+  -e "NVIM_POPUP_LIB=$lib" \
+  -e "NVIM_POPUP_NVIM=$nvim_cmd" \
+  -e "NVIM_POPUP_FZF=$fzf_cmd" \
+  "$(printf '%q' "$inner")" &
+popup_pid=$!
+wait "$popup_pid"
+popup_rc=$?
+popup_pid=
+
+if [ -s "$state/error" ]; then
+  printf 'nvim-popup: %s\n' "$(cat "$state/error")" >&2
+  exit 1
+fi
+if [ ! -f "$state/started" ]; then
+  die "popup did not open (tmux exit $popup_rc; another popup may already be open on this client, or the terminal is too small)"
+fi
+
+np_diff "$state"
