@@ -10,6 +10,11 @@
 #   nvim-popup [-C DIR] [-c FILE]...     no FILE: fzf picker; -c FILEs (files
 #                                        from the conversation) are listed
 #                                        first, then recently edited files
+#   nvim-popup --project [-C DIR]        open `nvim .` on the project (git
+#                                        repo); diff covers every file changed
+#
+#   --inbox  (tmux key) save a non-empty diff for the Claude pane instead of
+#            printing it; the nvim-popup-hook adds it to the next prompt
 #
 #   -C DIR   working dir for the popup and nvim (default: $PWD); relative
 #            FILEs resolve against it
@@ -28,8 +33,13 @@ inner="$self_dir/nvim-popup-inner"
 # shellcheck source=../lib/nvim-popup.sh
 source "$lib"
 
+inbox_mode=0
+tmux_cmd=()
 die() {
   printf 'nvim-popup: %s\n' "$*" >&2
+  if [ "$inbox_mode" = 1 ] && [ "${#tmux_cmd[@]}" -gt 0 ]; then
+    "${tmux_cmd[@]}" display-message -d 5000 "nvim-popup: $*" 2>/dev/null
+  fi
   exit 2
 }
 
@@ -39,8 +49,13 @@ usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' 
 dir="$PWD"
 candidates=()
 files=()
+project=0
+# Word-split on purpose: tests pass "tmux -L <socket>".
+read -r -a tmux_cmd <<<"${NVIM_POPUP_TMUX:-tmux}"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --project) project=1; shift ;;
+    --inbox) inbox_mode=1; shift ;;
     -C) [ $# -ge 2 ] || die "-C needs a directory"; dir="$2"; shift 2 ;;
     -c) [ $# -ge 2 ] || die "-c needs a file"; candidates+=("$2"); shift 2 ;;
     -h | --help) usage; exit 0 ;;
@@ -52,12 +67,15 @@ done
 
 [ -d "$dir" ] || die "working dir not found: $dir"
 dir="$(CDPATH='' cd -- "$dir" && pwd)"
+if [ "$project" = 1 ]; then
+  [ "${#files[@]}" -eq 0 ] || die "--project takes no files"
+  git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
+    die "--project needs a git repo: $dir"
+fi
 
 pane="${NVIM_POPUP_PANE:-${TMUX_PANE:-}}"
 [ -n "$pane" ] || die "not running inside tmux (TMUX_PANE is unset)"
 
-# Word-split on purpose: tests pass "tmux -L <socket>".
-read -r -a tmux_cmd <<<"${NVIM_POPUP_TMUX:-tmux}"
 tab="$(printf '\t')"
 
 pane_info="$("${tmux_cmd[@]}" display-message -p -t "$pane" "#{session_name}${tab}#{session_group}" 2>/dev/null)"
@@ -97,7 +115,10 @@ trap on_signal TERM INT HUP
 [ "${#files[@]}" -gt 0 ] && printf '%s\n' "${files[@]}" >"$state/files"
 [ "${#candidates[@]}" -gt 0 ] && printf '%s\n' "${candidates[@]}" >"$state/candidates"
 
-if [ "${#files[@]}" -eq 0 ]; then
+if [ "$project" = 1 ]; then
+  title=" nvim: $(basename "$dir") (project) "
+  before="$(np_project_snapshot "$dir")" || die "could not snapshot the project"
+elif [ "${#files[@]}" -eq 0 ]; then
   title=" pick a file "
 elif [ "${#files[@]}" -eq 1 ]; then
   title=" nvim: $(np_relpath "$dir" "${files[0]}") "
@@ -115,6 +136,7 @@ fi
   -T "${title//#/##}" \
   -S 'fg=#cdd6f4,bg=#1e1e2e' -s 'fg=#89b4fa' -b rounded \
   -e "NVIM_POPUP_STATE=$state" \
+  -e "NVIM_POPUP_MODE=$([ "$project" = 1 ] && echo project || echo files)" \
   -e "NVIM_POPUP_DIR=$dir" \
   -e "NVIM_POPUP_LIB=$lib" \
   -e "NVIM_POPUP_NVIM=$nvim_cmd" \
@@ -133,4 +155,21 @@ if [ ! -f "$state/started" ]; then
   die "popup did not open (tmux exit $popup_rc; another popup may already be open on this client, or the terminal is too small)"
 fi
 
-np_diff "$state"
+if [ "$project" = 1 ]; then
+  after="$(np_project_snapshot "$dir")" || die "could not snapshot the project"
+  np_project_diff "$dir" "$before" "$after" >"$state/out"
+else
+  np_diff "$state" >"$state/out"
+fi
+
+[ -s "$state/out" ] || exit 0
+if [ "$inbox_mode" = 1 ]; then
+  inbox="$(np_inbox_dir)"
+  mkdir -p "$inbox" || die "cannot create inbox $inbox"
+  cat "$state/out" >>"$inbox/${pane#%}.diff"
+  "${tmux_cmd[@]}" display-message -c "$client" -d 3000 \
+    "nvim-popup: edits saved — they go to Claude with your next prompt" 2>/dev/null
+else
+  cat "$state/out"
+fi
+exit 0

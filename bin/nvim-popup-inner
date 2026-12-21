@@ -8,6 +8,7 @@
 #      Esc belongs to nvim.
 #
 # Inputs (env, set by the launcher via display-popup -e):
+#   NVIM_POPUP_MODE   "files" (default) or "project" (open `nvim .`)
 #   NVIM_POPUP_STATE  state dir holding `files` and `candidates` (one per line)
 #   NVIM_POPUP_DIR    working dir (not taken from -d: tmux expands '#' there)
 #   NVIM_POPUP_LIB    path to lib/nvim-popup.sh
@@ -63,6 +64,16 @@ pick_file() {
   [ "$rc" -eq 2 ] && fail "picker failed (fzf exit $rc)"
   return 0
 }
+
+if [ "${NVIM_POPUP_MODE:-files}" = project ]; then
+  # Project mode: the launcher snapshots the whole project; just open it.
+  eval "${NVIM_POPUP_NVIM:-nvim}" -- .
+  rc=$?
+  case "$rc" in
+    126 | 127) fail "nvim failed to start (exit $rc): ${NVIM_POPUP_NVIM:-nvim}" ;;
+  esac
+  exit 0
+fi
 
 read_lines "$state/files"
 files=(${LINES_OUT[@]+"${LINES_OUT[@]}"})

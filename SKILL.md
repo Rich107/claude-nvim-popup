@@ -43,6 +43,18 @@ user's harpoon list for this cwd (`<A-h/j/k/l>` = slots 1–4), so `:q` still
 closes the popup. The diff covers all of them. Harpoon saves this, so the
 files stay at the front of the user's harpoon list after the popup closes.
 
+**Whole project** when the user wants to edit "the project", "anything", or
+several files of their own choosing:
+
+```bash
+~/.claude/skills/nvim-popup/bin/nvim-popup --project -C "/abs/project/root"
+```
+
+nvim opens on the project root (`nvim .`). When it closes, the output is the
+full diff of every file changed anywhere in the project (tracked and
+untracked, git-ignored files excluded), measured against a snapshot taken just
+before nvim opened. Needs a git repo (exit 2 otherwise).
+
 Paths may be relative to `-C` or absolute. A path that does not exist yet opens
 as a new file.
 
@@ -58,6 +70,15 @@ When invoked as `/nvim-popup <args>`, `$ARGUMENTS` holds the user's text.
   with a quick Glob. Exactly one match → pass it; several → pass them as `-c`
   candidates so the picker opens.
 - Empty → the file just discussed; if none is clear, use the picker.
+
+## Edits arriving through the prompt hook
+
+The user can also open project mode themselves with tmux `prefix+e`. Those
+edits arrive as hook context on their next prompt, starting "Since your last
+turn the user edited files in this project themselves". Treat them like a diff
+from this tool: authoritative, already on disk, never revert, re-read before
+editing. If the context gives a file path instead (big diffs), Read that file
+in full before replying.
 
 ## While the popup is open
 

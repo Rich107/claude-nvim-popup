@@ -151,3 +151,34 @@ np_nvim_args() {
   printf '%s\n' "-c"
   printf '%s\n' "lua pcall(function() local p = vim.env.NVIM_POPUP_HARPOON; if not p then return end; local fs = {}; for l in io.lines(p) do table.insert(fs, 1, l) end; local list = require('harpoon'):list(); for _, f in ipairs(fs) do list:prepend({ value = f, context = { row = 1, col = 0 } }) end end)"
 }
+
+# ---------------------------------------------------------------- project
+
+# np_project_snapshot DIR — print a git tree id for everything under DIR as it
+# is on disk right now (tracked + untracked, minus ignored). Uses a throwaway
+# index, so the user's own index, staging and stash are never touched.
+np_project_snapshot() {
+  local dir="$1" idx rc tree
+  idx="$(mktemp -d "${TMPDIR:-/tmp}/nvim-popup-idx.XXXXXX")" || return 1
+  tree="$(
+    CDPATH='' cd -- "$dir" &&
+      GIT_INDEX_FILE="$idx/index" git -c core.safecrlf=false add -A -- . 2>/dev/null &&
+      GIT_INDEX_FILE="$idx/index" git write-tree
+  )"
+  rc=$?
+  rm -rf "$idx"
+  [ "$rc" -eq 0 ] && [ -n "$tree" ] || return 1
+  printf '%s\n' "$tree"
+}
+
+# np_project_diff DIR TREE_BEFORE TREE_AFTER — unified diff between two
+# snapshots, paths relative to the repo root. Empty when nothing changed.
+np_project_diff() {
+  [ "$2" = "$3" ] && return 0
+  git -C "$1" -c core.quotepath=off diff --no-color --no-ext-diff --no-renames "$2" "$3"
+}
+
+# np_inbox_dir — where diffs from tmux-key popups wait for the next prompt.
+np_inbox_dir() {
+  printf '%s' "${NVIM_POPUP_INBOX:-${XDG_STATE_HOME:-$HOME/.local/state}/nvim-popup/inbox}"
+}

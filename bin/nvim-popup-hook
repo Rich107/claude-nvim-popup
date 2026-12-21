@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# nvim-popup-hook — Claude Code UserPromptSubmit hook.
+#
+# When the user edited the project in an nvim popup opened with the tmux key
+# (`nvim-popup --project --inbox`), the diff waits in the inbox under this
+# pane's id. On the user's next prompt in that pane, this prints it so Claude
+# Code adds it to the context, then removes it so it is delivered once.
+#
+# Claude Code caps hook output at 10,000 characters, so a bigger diff is kept
+# on disk and Claude is told to read the file in full.
+set -uo pipefail
+
+self_dir="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/nvim-popup.sh
+source "$self_dir/../lib/nvim-popup.sh"
+
+cat >/dev/null 2>&1 # hook input JSON is not needed
+
+pane="${TMUX_PANE:-}"
+[ -n "$pane" ] || exit 0
+inbox="$(np_inbox_dir)"
+pending="$inbox/${pane#%}.diff"
+[ -s "$pending" ] || exit 0
+
+delivered="$inbox/delivered"
+mkdir -p "$delivered" || exit 0
+find "$delivered" -type f -name '*.diff' -mtime +7 -delete 2>/dev/null
+taken="$delivered/${pane#%}-$(date +%Y%m%d-%H%M%S)-$$.diff"
+mv "$pending" "$taken" 2>/dev/null || exit 0
+
+max_inline=9000
+size="$(wc -c <"$taken" | tr -d ' ')"
+cat <<MSG
+Since your last turn the user edited files in this project themselves, in an nvim popup opened from tmux. These edits are saved on disk and are authoritative: never revert them, and re-read any file before you edit it. Take them into account for this prompt.
+MSG
+if [ "$size" -le "$max_inline" ]; then
+  printf '\nTheir changes (unified diff):\n'
+  cat "$taken"
+  rm -f "$taken"
+else
+  printf '\nTheir diff is %s bytes, too big to include here. Read it in full before replying: %s\n' "$size" "$taken"
+fi
+exit 0

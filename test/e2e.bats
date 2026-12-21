@@ -182,3 +182,37 @@ wait_launcher_done() {
   assert_contains "$output" "popup did not open"
   LAUNCHER_PID="$first_pid"
 }
+
+@test "when the user opens the project and edits two files, closing nvim should print both changes" {
+  # Arrange
+  start_launcher --project -C "$REPO"
+
+  # Act
+  type_keys ':e src/mid.ts\r'
+  type_keys 'Gomid edit\033:w\r'
+  type_keys ':e src/old.ts\r'
+  type_keys 'Goold edit\033:w\r'
+  type_keys ':qa\r'
+  wait_launcher_done
+
+  # Assert
+  run cat "$OUT"
+  assert_contains "$output" "+mid edit"
+  assert_contains "$output" "+old edit"
+}
+
+@test "when the user edits the project from the tmux key, their next prompt in that pane should carry the change" {
+  # Arrange
+  export NVIM_POPUP_INBOX="$BATS_TEST_TMPDIR/inbox"
+  start_launcher --project --inbox -C "$REPO"
+  type_keys ':e src/old.ts\r'
+  type_keys 'Gofrom the key\033:wq\r'
+  wait_launcher_done
+
+  # Act
+  run env TMUX_PANE="$NVIM_POPUP_PANE" "$SKILL_DIR/bin/nvim-popup-hook" </dev/null
+
+  # Assert
+  assert_contains "$output" "+from the key"
+  [ ! -s "$OUT" ]
+}
